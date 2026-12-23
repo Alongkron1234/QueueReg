@@ -10,6 +10,7 @@ import { EventsGateway } from '../events/events.gateway';
 import { CreateCourseDto } from './dto/create-course.dto';
 import { CreateSectionDto } from './dto/create-section.dto';
 import { overlaps } from './day-time';
+import { ensureSeatKey, freeSeats, seatKey } from '../common/seats';
 
 export type CourseFilter = 'all' | 'available' | 'noclash';
 
@@ -127,10 +128,13 @@ export class CoursesService {
       ? await this.redisService.getClient().mget(sections.map((x) => `seat_count:${x.id}`))
       : [];
     const seats = new Map(
-      sections.map((x, i) => {
-        const raw = counts[i];
-        return [x.id, raw === null ? x.maxCapacity : Math.max(0, parseInt(raw, 10))];
-      }),
+      await Promise.all(
+        sections.map(async (x, i) => {
+          const raw = counts[i];
+          const free = raw === null ? (await freeSeats(this.prisma, x.id))! : Math.max(0, parseInt(raw, 10));
+          return [x.id, free] as const;
+        }),
+      ),
     );
 
     let matched = courses.map((c) => ({
@@ -186,32 +190,24 @@ export class CoursesService {
       throw new NotFoundException(`ไม่พบ Section ที่มี ID ${sectionId}`);
     }
 
-    await this.redisService.set(`seat_count:${section.id}`, section.maxCapacity);
+    const remainingSeats = (await freeSeats(this.prisma, section.id))!;
+    await this.redisService.set(seatKey(section.id), remainingSeats);
 
     return {
       message: 'Pre-load จำนวนที่นั่งลง Redis สำเร็จ',
       sectionId: section.id,
       maxCapacity: section.maxCapacity,
-      redisKey: `seat_count:${section.id}`,
+      remainingSeats,
+      redisKey: seatKey(section.id),
     };
   }
 
   // Fetch real-time remaining seats from Redis (with fallback to Postgres)
   async getSectionRemainingSeats(sectionId: string) {
-    let seats = await this.redisService.get(`seat_count:${sectionId}`);
-
+    await ensureSeatKey(this.prisma, this.redisService, sectionId);
+    const seats = await this.redisService.get(seatKey(sectionId));
     if (seats === null) {
-      // Auto-fallback & sync if Redis key is missing
-      const section = await this.prisma.section.findUnique({
-        where: { id: sectionId },
-      });
-
-      if (!section) {
-        throw new NotFoundException(`ไม่พบ Section ที่มี ID ${sectionId}`);
-      }
-
-      await this.redisService.set(`seat_count:${section.id}`, section.maxCapacity);
-      seats = section.maxCapacity.toString();
+      throw new NotFoundException(`ไม่พบ Section ที่มี ID ${sectionId}`);
     }
 
     return {
@@ -256,7 +252,7 @@ export class CoursesService {
         const rawSeats = await this.redisService.get(`seat_count:${sec.id}`);
         const waitlistCount = await this.redisService.zcard(`waitlist:${sec.id}`);
         const remainingSeats =
-          rawSeats !== null ? parseInt(rawSeats, 10) : sec.maxCapacity;
+          rawSeats !== null ? parseInt(rawSeats, 10) : (await freeSeats(this.prisma, sec.id))!;
 
         return {
           id: sec.id,

@@ -10,7 +10,9 @@ const courses = [
 function service(counts: (string | null)[]) {
   const prisma: any = {
     course: { findMany: jest.fn().mockResolvedValue(courses) },
+    section: { findUnique: jest.fn().mockResolvedValue({ maxCapacity: 5 }) },
     enrollment: {
+      count: jest.fn().mockResolvedValue(0),
       findMany: jest.fn().mockResolvedValue([{ section: { courseId: 'a', dayTime: 'จ. 09:00 - 10:30 น.' } }]),
     },
   };

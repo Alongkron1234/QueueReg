@@ -14,11 +14,14 @@ function worker(active: unknown[]) {
       findUnique: jest.fn().mockResolvedValue(null),
       findMany: jest.fn().mockResolvedValue(active),
       upsert: jest.fn().mockResolvedValue({ id: 'e1' }),
+      count: jest.fn().mockResolvedValue(0),
     },
+    $queryRaw: jest.fn().mockResolvedValue([{ max_capacity: 5 }]),
+    $transaction: jest.fn((work) => work(prisma)),
     section: { findUnique: jest.fn().mockResolvedValue(target) },
     registrationEvent: { create: jest.fn() },
   };
-  const redis: any = { decr: jest.fn().mockResolvedValue(1) };
+  const redis: any = { decr: jest.fn().mockResolvedValue(1), get: jest.fn().mockResolvedValue('2') };
   const events: any = { sendToStudent: jest.fn(), sendToSection: jest.fn() };
   return { processor: new RegistrationProcessor(prisma, redis, events), redis };
 }
@@ -59,9 +62,14 @@ describe('waitlist cancellation', () => {
           const id = where.studentId_sectionId.studentId;
           return statuses[id] ? { id: `e-${id}`, status: statuses[id] } : null;
         }),
-        update: jest.fn().mockResolvedValue({ id: 'e' }),
+        updateMany: jest.fn().mockImplementation(async ({ where }) => ({
+          count: where.id || statuses[where.studentId] === 'waitlisted' ? 1 : 0,
+        })),
+        count: jest.fn().mockResolvedValue(0),
       },
       registrationEvent: { create: jest.fn() },
+      $queryRaw: jest.fn().mockResolvedValue([{ max_capacity: 5 }]),
+      $transaction: jest.fn((work) => work(prisma)),
     };
     const events: any = { sendToStudent: jest.fn(), sendToSection: jest.fn() };
     return { service: new RegistrationsService(prisma, redis, events, {} as any), client, redis };

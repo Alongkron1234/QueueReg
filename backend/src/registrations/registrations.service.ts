@@ -11,6 +11,7 @@ import { QueueProducerService } from '../queue/queue.producer.service';
 import { CreateRegistrationDto } from './dto/create-registration.dto';
 import { CancelRegistrationDto } from './dto/cancel-registration.dto';
 import * as crypto from 'crypto';
+import { confirmIfRoom, seatKey } from '../common/seats';
 
 @Injectable()
 export class RegistrationsService {
@@ -232,14 +233,15 @@ export class RegistrationsService {
 
     const wasConfirmed = enrollment.status === 'confirmed';
 
-    // 1. Update status to cancelled in PostgreSQL
-    await this.prisma.enrollment.update({
-      where: { id: enrollment.id },
-      data: {
-        status: 'cancelled',
-        waitlistPosition: null,
-      },
+    // 1. Update status to cancelled in PostgreSQL. Matching on the old status
+    // means only one of two simultaneous requests can free the seat.
+    const { count } = await this.prisma.enrollment.updateMany({
+      where: { id: enrollment.id, status: enrollment.status },
+      data: { status: 'cancelled', waitlistPosition: null },
     });
+    if (count === 0) {
+      throw new NotFoundException('ไม่พบข้อมูลการลงทะเบียนวิชานี้ หรือถูกยกเลิกไปแล้ว');
+    }
 
     // 2. Log audit event as cancelled
     await this.prisma.registrationEvent.create({
@@ -284,24 +286,17 @@ export class RegistrationsService {
       if (popped && popped.length >= 2) {
         const promotedStudentId = popped[0];
 
-        const waiting = await this.prisma.enrollment.findUnique({
-          where: { studentId_sectionId: { studentId: promotedStudentId, sectionId } },
-        });
-        if (waiting?.status !== 'waitlisted') continue;
-
-        // Update enrollment in PostgreSQL from waitlisted -> confirmed
-        const enrollment = await this.prisma.enrollment.update({
-          where: {
-            studentId_sectionId: {
-              studentId: promotedStudentId,
-              sectionId,
-            },
-          },
-          data: {
-            status: 'confirmed',
-            waitlistPosition: null,
-          },
-        });
+        const enrollment = await confirmIfRoom(this.prisma, promotedStudentId, sectionId, true);
+        if (enrollment === 'not-waiting') continue; // stale entry
+        if (enrollment === 'full') {
+          // No room after all: keep their place in line
+          await this.redisService.zadd(`waitlist:${sectionId}`, Number(popped[1]), promotedStudentId);
+          return {
+            statusCode: 200,
+            message: 'ยกเลิกการลงทะเบียนวิชานี้เรียบร้อยแล้ว',
+            sectionId,
+          };
+        }
 
         // Log audit event as promoted_from_waitlist
         await this.prisma.registrationEvent.create({
@@ -339,7 +334,7 @@ export class RegistrationsService {
     }
 
     // If no waitlisted student, restore seat count in Redis
-    const newRemainingSeats = await this.redisService.incr(`seat_count:${sectionId}`);
+    const newRemainingSeats = await this.redisService.incr(seatKey(sectionId));
 
     // Emit WebSocket Event to Section Room (Live Seat Count Update)
     this.eventsGateway.sendToSection(sectionId, 'seat_count_updated', {

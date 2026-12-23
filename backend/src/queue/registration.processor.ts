@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { EventsGateway } from '../events/events.gateway';
 import { RegistrationJobData } from './queue.producer.service';
+import { confirmIfRoom, ensureSeatKey, seatKey } from '../common/seats';
 
 export const MAX_CREDITS = 12;
 
@@ -48,26 +49,29 @@ export class RegistrationProcessor extends WorkerHost {
       return this.reject(job.data, ruleViolation);
     }
 
-    // 2. Atomic Decrement in Redis
-    const remainingSeats = await this.redisService.decr(`seat_count:${sectionId}`);
+    // 2. Atomic Decrement in Redis (the fast gate)
+    await ensureSeatKey(this.prisma, this.redisService, sectionId);
+    const remainingSeats = await this.redisService.decr(seatKey(sectionId));
 
-    // 3. Case A: Seats available (remainingSeats >= 0)
+    // 3. Case A: the gate let us in, so confirm in PostgreSQL if there is really room
+    let enrollmentInDb: { id: string } | null = null;
     if (remainingSeats >= 0) {
-      // Upsert confirmed enrollment in PostgreSQL (supports re-registration after cancel)
-      const enrollment = await this.prisma.enrollment.upsert({
-        where: {
-          studentId_sectionId: { studentId, sectionId },
-        },
-        create: {
-          studentId,
-          sectionId,
-          status: 'confirmed',
-        },
-        update: {
-          status: 'confirmed',
-          waitlistPosition: null,
-        },
-      });
+      try {
+        const result = await confirmIfRoom(this.prisma, studentId, sectionId);
+        if (typeof result === 'object') enrollmentInDb = result;
+      } catch (err) {
+        await this.redisService.incr(seatKey(sectionId)); // give the seat back
+        throw err;
+      }
+      // The counter was higher than reality: close the gate
+      if (!enrollmentInDb) await this.redisService.set(seatKey(sectionId), 0);
+    } else {
+      // Full: restore the counter
+      await this.redisService.incr(seatKey(sectionId));
+    }
+
+    if (enrollmentInDb) {
+      const enrollment = enrollmentInDb;
 
       // Log audit event as confirmed
       await this.prisma.registrationEvent.create({
@@ -112,9 +116,7 @@ export class RegistrationProcessor extends WorkerHost {
       };
     }
 
-    // 4. Case B: Section full (remainingSeats < 0)
-    // Restore Redis counter
-    await this.redisService.incr(`seat_count:${sectionId}`);
+    // 4. Case B: Section full
 
     // Add student to Redis Sorted Set Waitlist
     const score = new Date(timestamp).getTime();
