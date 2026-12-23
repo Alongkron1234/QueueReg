@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../api/client';
 import { HeaderBar } from '../components/HeaderBar';
 import { useAuth } from '../context/AuthContext';
@@ -10,10 +10,14 @@ import {
   XCircle,
   Users,
   CheckCircle2,
-  Sparkles,
   Loader2,
+  AlertTriangle,
+  CalendarDays,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { io, Socket } from 'socket.io-client';
+import { MAX_CREDITS, creditsOf, overlaps, type MyEnrollment } from '../lib/schedule';
 
 interface Section {
   id: string;
@@ -69,73 +73,91 @@ const formatRemainingDays = (closeAtStr?: string) => {
   }
 };
 
+const PAGE_SIZE = 20;
+const FILTERS = [
+  { key: 'all', label: 'ทั้งหมด' },
+  { key: 'available', label: 'ยังมีที่ว่าง' },
+  { key: 'noclash', label: 'ไม่ชนตารางฉัน' },
+];
+
 export const CatalogPage: React.FC = () => {
   const [courses, setCourses] = useState<Course[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCredits, setSelectedCredits] = useState<string>('all');
-  const [selectedDay, setSelectedDay] = useState<string>('all');
-  const [selectedStatus, setSelectedStatus] = useState<string>('all');
+  const [filter, setFilter] = useState('all');
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [total, setTotal] = useState(0);
+  const [openCourseId, setOpenCourseId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const latestRequest = useRef(0);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [registeringSectionId, setRegisteringSectionId] = useState<string | null>(null);
-  const [selectedSections, setSelectedSections] = useState<Record<string, string>>({});
-  const [enrolledStatusMap, setEnrolledStatusMap] = useState<Record<string, 'confirmed' | 'waitlisted'>>({});
-
-  // Live Queue Modal State
-  const [showQueueModal, setShowQueueModal] = useState(false);
-  const [queueStatus, setQueueStatus] = useState<'queued' | 'confirmed' | 'waitlisted' | 'rejected' | null>(null);
-  const [requestId, setRequestId] = useState<string | null>(null);
-  const [queueDetails, setQueueDetails] = useState<any>(null);
+  const [enrollments, setEnrollments] = useState<MyEnrollment[]>([]);
+  // Requests waiting in the queue, and the last failure message, per section
+  const [pending, setPending] = useState<Record<string, string>>({});
+  const [failures, setFailures] = useState<Record<string, string>>({});
+  const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
 
   const { user } = useAuth();
-  const navigate = useNavigate();
 
-  // Load User Enrollments to mark already registered sections
   const fetchUserEnrollments = async () => {
     if (!user) return;
     try {
       const res = await api.get('/registrations/my-enrollments');
-      const statusMap: Record<string, 'confirmed' | 'waitlisted'> = {};
-      res.data.forEach((e: any) => {
-        if (e.status === 'confirmed' || e.status === 'waitlisted') {
-          statusMap[e.sectionId] = e.status;
-        }
-      });
-      setEnrolledStatusMap(statusMap);
+      setEnrollments(res.data);
     } catch (err) {
       console.error('Error fetching user enrollments:', err);
     }
   };
 
-  // Load Courses
+  // Show a queued request's outcome on its own card. Safe to call twice.
+  const finishRequest = (sectionId: string, status: string, reason?: string, position?: number) => {
+    setPending((prev) => {
+      const next = { ...prev };
+      delete next[sectionId];
+      return next;
+    });
+    if (status === 'rejected') {
+      setFailures((prev) => ({ ...prev, [sectionId]: reason || 'ลงทะเบียนไม่สำเร็จ' }));
+      setToast({ ok: false, text: reason || 'ลงทะเบียนไม่สำเร็จ' });
+    } else {
+      setToast({
+        ok: true,
+        text: status === 'waitlisted' ? `เต็มแล้ว คุณอยู่คิวสำรองอันดับ ${position ?? ''}` : 'ลงทะเบียนสำเร็จ ได้ที่นั่งแล้ว',
+      });
+    }
+    fetchUserEnrollments();
+  };
+
+  // Search, filter and paging all happen on the server
   const fetchCourses = async () => {
+    const request = ++latestRequest.current;
     try {
-      const res = await api.get('/courses');
-      const coursesData: Course[] = res.data;
-
-      // Fetch real-time seat counts from Redis for each section
-      for (const course of coursesData) {
-        for (const section of course.sections) {
-          try {
-            const seatsRes = await api.get(`/courses/sections/${section.id}/seats`);
-            section.remainingSeats = seatsRes.data.remainingSeats;
-          } catch {
-            section.remainingSeats = section.maxCapacity;
-          }
-        }
-      }
-
-      setCourses(coursesData);
+      const { data } = await api.get('/courses/search', {
+        params: { q: searchQuery, filter, limit },
+      });
+      if (request !== latestRequest.current) return; // a newer search is running
+      setCourses(data.items);
+      setTotal(data.total);
+      setLoadError(false);
     } catch (err) {
       console.error('Error fetching courses:', err);
+      if (request === latestRequest.current) setLoadError(true);
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchCourses();
+    // Wait for typing to pause before searching
+    const timer = setTimeout(fetchCourses, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery, filter, limit]);
+
+  useEffect(() => {
     fetchUserEnrollments();
   }, [user]);
+
+  const sectionIds = courses.flatMap((c) => c.sections.map((x) => x.id)).join(',');
 
   // Listen to Real-time WebSocket for Seat Updates & Personal Registration Result
   useEffect(() => {
@@ -148,9 +170,10 @@ export const CatalogPage: React.FC = () => {
       socket.emit('join_student', { studentId: user.id });
 
       // Join section rooms for seat updates
-      courses.forEach((c) =>
-        c.sections.forEach((s) => socket.emit('join_section', { sectionId: s.id })),
-      );
+      sectionIds
+        .split(',')
+        .filter(Boolean)
+        .forEach((sectionId) => socket.emit('join_section', { sectionId }));
     });
 
     // Handle Seat Updates
@@ -168,126 +191,143 @@ export const CatalogPage: React.FC = () => {
 
     // Handle Personal Registration Result
     socket.on('registration_result', (data: any) => {
-      setQueueStatus(data.status);
-      setQueueDetails(data);
-      fetchUserEnrollments();
+      finishRequest(data.sectionId, data.status, data.reason, data.waitlistPosition);
     });
 
     return () => {
       socket.disconnect();
     };
-  }, [user, courses.length]);
+  }, [user, sectionIds]);
 
-  // Handle Registration Click
+  // Fallback in case the WebSocket result never arrives
+  useEffect(() => {
+    const waiting = Object.entries(pending);
+    if (waiting.length === 0) return;
+    const timer = setInterval(() => {
+      waiting.forEach(async ([sectionId, requestId]) => {
+        if (!requestId) return;
+        try {
+          const { data } = await api.get(`/registrations/${requestId}/status`);
+          if (data.status !== 'queued') {
+            finishRequest(sectionId, data.status, data.detail?.reason, data.detail?.waitlistPosition);
+          }
+        } catch {
+          // try again on the next tick
+        }
+      });
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [pending]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
   const handleRegister = async (sectionId: string) => {
-    setRegisteringSectionId(sectionId);
-    setShowQueueModal(true);
-    setQueueStatus('queued');
-    setQueueDetails(null);
-
+    setConfirmingId(null);
+    setPending((prev) => ({ ...prev, [sectionId]: '' }));
+    setFailures((prev) => ({ ...prev, [sectionId]: '' }));
     try {
       const res = await api.post('/registrations', { sectionId });
-      setRequestId(res.data.requestId);
+      // Skip if the WebSocket result already cleared it
+      setPending((prev) => (sectionId in prev ? { ...prev, [sectionId]: res.data.requestId } : prev));
     } catch (err: any) {
-      setQueueStatus('rejected');
-      setQueueDetails({ reason: err.response?.data?.message || 'การยื่นคำขอไม่สำเร็จ' });
-    } finally {
-      setRegisteringSectionId(null);
+      const reason =
+        err.response?.status === 429
+          ? 'กดเร็วเกินไป รอ 1 วินาทีแล้วกดใหม่'
+          : err.response?.data?.message || 'ส่งคำขอไม่สำเร็จ';
+      finishRequest(sectionId, 'rejected', reason);
     }
   };
 
-  const filteredCourses = courses.filter((c) => {
-    const query = searchQuery.toLowerCase();
-    const matchesSearch =
-      c.courseCode.toLowerCase().includes(query) ||
-      c.courseName.toLowerCase().includes(query) ||
-      c.sections.some((s) => s.instructorName?.toLowerCase().includes(query));
-
-    if (!matchesSearch) return false;
-
-    if (selectedCredits !== 'all' && c.credits !== Number(selectedCredits)) {
-      return false;
-    }
-
-    if (selectedDay !== 'all') {
-      const matchesDay = c.sections.some((s) => s.dayTime?.includes(selectedDay));
-      if (!matchesDay) return false;
-    }
-
-    if (selectedStatus !== 'all') {
-      const hasAvailable = c.sections.some((s) => (s.remainingSeats ?? s.maxCapacity) > 0);
-      if (selectedStatus === 'available' && !hasAvailable) return false;
-      if (selectedStatus === 'full' && hasAvailable) return false;
-    }
-
-    return true;
-  });
+  const usedCredits = creditsOf(enrollments);
+  const confirmedCount = enrollments.filter((e) => e.status === 'confirmed').length;
+  const waitingCount = enrollments.length - confirmedCount;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
       {/* Top Header Bar */}
-      <HeaderBar onSearch={(term) => setSearchQuery(term)} />
+      <HeaderBar />
 
       {/* Page Title Section */}
       <div className="mb-8">
         <h1 className="text-3xl font-black text-gray-900 tracking-tight">ค้นหารายชื่อวิชา</h1>
         <p className="text-sm text-gray-500 mt-1">
-          ค้นหาและเลือกวิชาที่คุณต้องการลงทะเบียนเรียนในภาคการศึกษานี้
+          ค้นหาวิชา กดที่ชื่อวิชาเพื่อดูกลุ่มเรียน แล้วกด "ลงทะเบียน"
         </p>
       </div>
 
-      {/* Search & Dynamic Filter Bar */}
-      <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 mb-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="relative">
-          <input
-            type="text"
-            placeholder="รหัสวิชา, ชื่อวิชา, อาจารย์..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-[#f3f3f8] text-sm rounded-xl py-2.5 pl-10 pr-4 focus:outline-none focus:ring-2 focus:ring-[#b83a00]"
-          />
-          <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-3" />
+      {/* Registration summary */}
+      <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 mb-4 flex flex-col sm:flex-row sm:items-center gap-4">
+        <div className="flex-1">
+          <div className="flex items-baseline justify-between text-sm mb-2">
+            <span className="font-bold text-gray-900">
+              หน่วยกิตที่ใช้ {usedCredits} / {MAX_CREDITS}
+            </span>
+            <span className="text-xs text-gray-500">
+              ได้ที่นั่ง {confirmedCount} วิชา · คิวสำรอง {waitingCount} วิชา
+            </span>
+          </div>
+          <div className="h-2.5 rounded-full bg-gray-100 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-[#b83a00] transition-all"
+              style={{ width: `${Math.min(100, (usedCredits / MAX_CREDITS) * 100)}%` }}
+            />
+          </div>
         </div>
-
-        {/* Credits Filter */}
-        <select
-          value={selectedCredits}
-          onChange={(e) => setSelectedCredits(e.target.value)}
-          className="bg-[#f3f3f8] text-sm text-gray-700 font-medium rounded-xl px-4 py-2.5 focus:outline-none border border-transparent focus:ring-2 focus:ring-[#b83a00]"
+        <Link
+          to="/registrations"
+          className="shrink-0 py-2.5 px-4 rounded-xl bg-orange-50 hover:bg-orange-100 text-[#b83a00] text-sm font-bold flex items-center justify-center gap-2"
         >
-          <option value="all">หน่วยกิต (ทั้งหมด)</option>
-          <option value="1">1 หน่วยกิต</option>
-          <option value="2">2 หน่วยกิต</option>
-          <option value="3">3 หน่วยกิต</option>
-          <option value="4">4 หน่วยกิต</option>
-        </select>
-
-        {/* Class Day Filter */}
-        <select
-          value={selectedDay}
-          onChange={(e) => setSelectedDay(e.target.value)}
-          className="bg-[#f3f3f8] text-sm text-gray-700 font-medium rounded-xl px-4 py-2.5 focus:outline-none border border-transparent focus:ring-2 focus:ring-[#b83a00]"
-        >
-          <option value="all">วันเรียน (ทั้งหมด)</option>
-          <option value="จ.">วันจันทร์ (จ.)</option>
-          <option value="อ.">วันอังคาร (อ.)</option>
-          <option value="พ.">วันพุธ (พ.)</option>
-          <option value="พฤ.">วันพฤหัสบดี (พฤ.)</option>
-          <option value="ศ.">วันศุกร์ (ศ.)</option>
-          <option value="ส.">วันเสาร์ (ส.)</option>
-        </select>
-
-        {/* Seat Availability Filter */}
-        <select
-          value={selectedStatus}
-          onChange={(e) => setSelectedStatus(e.target.value)}
-          className="bg-[#f3f3f8] text-sm text-gray-700 font-medium rounded-xl px-4 py-2.5 focus:outline-none border border-transparent focus:ring-2 focus:ring-[#b83a00]"
-        >
-          <option value="all">สถานะที่นั่ง (ทั้งหมด)</option>
-          <option value="available">🟢 มีที่นั่งว่าง (Available)</option>
-          <option value="full">🔴 ที่นั่งเต็ม / คิวสำรอง</option>
-        </select>
+          <CalendarDays className="w-4 h-4" />
+          ดูตารางเรียน
+        </Link>
       </div>
+
+      {/* Search first, then open one course */}
+      <div className="relative mb-3">
+        <input
+          type="search"
+          aria-label="ค้นหาวิชา"
+          placeholder="ค้นหารหัสวิชา ชื่อวิชา หรืออาจารย์"
+          value={searchQuery}
+          onChange={(e) => {
+            setSearchQuery(e.target.value);
+            setLimit(PAGE_SIZE);
+          }}
+          className="w-full bg-white text-sm rounded-2xl border border-gray-200 py-3.5 pl-11 pr-4 focus:outline-none focus:ring-2 focus:ring-[#b83a00]"
+        />
+        <Search className="w-4 h-4 text-gray-400 absolute left-4 top-4" />
+      </div>
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        {FILTERS.map((f) => (
+          <button
+            key={f.key}
+            aria-pressed={filter === f.key}
+            onClick={() => {
+              setFilter(f.key);
+              setLimit(PAGE_SIZE);
+            }}
+            className={`px-4 py-1.5 rounded-full text-sm font-bold border ${
+              filter === f.key
+                ? 'bg-[#b83a00] border-[#b83a00] text-white'
+                : 'bg-white border-gray-200 text-gray-700 hover:bg-orange-50'
+            }`}
+          >
+            {f.label}
+          </button>
+        ))}
+        <span role="status" className="text-xs text-gray-500 ml-auto">
+          {loading ? '' : `พบ ${total} วิชา`}
+        </span>
+      </div>
+      {loadError && (
+        <p role="alert" className="mb-3 rounded-2xl bg-red-50 border border-red-100 p-4 text-sm font-semibold text-red-700">
+          โหลดรายวิชาไม่สำเร็จ ลองรีเฟรชหน้า
+        </p>
+      )}
 
       {/* Loading Skeleton */}
       {loading ? (
@@ -295,17 +335,9 @@ export const CatalogPage: React.FC = () => {
           <Loader2 className="w-8 h-8 text-[#b83a00] animate-spin" />
         </div>
       ) : (
-        /* Course Grid Cards */
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredCourses.map((course) => {
-            const activeSectionId = selectedSections[course.id] || course.sections[0]?.id;
-            const section = course.sections.find((s) => s.id === activeSectionId) || course.sections[0];
-            const countdown = formatRemainingDays(section?.registrationCloseAt);
-            const isRegistrationClosed = countdown?.isClosed ?? false;
-            const remaining = section?.remainingSeats ?? section?.maxCapacity ?? 0;
-            const isFull = remaining <= 0;
-
-            // Course code badge color mapping based on UniReg reference design
+        /* One line per course; its sections open on demand */
+        <div className="space-y-3">
+          {courses.map((course) => {
             const badgeColorClass =
               course.courseCode === 'CS101'
                 ? 'bg-blue-600 text-white'
@@ -314,220 +346,191 @@ export const CatalogPage: React.FC = () => {
                 : course.courseCode === 'CS301'
                 ? 'bg-purple-600 text-white'
                 : 'bg-[#b83a00] text-white';
+            const mine = enrollments.find((e) => e.section.course.courseCode === course.courseCode);
+            const overLimit = usedCredits + course.credits > MAX_CREDITS;
+            const open = courses.length === 1 || openCourseId === course.id;
+            const freeSeats = course.sections.reduce((sum, x) => sum + Math.max(0, x.remainingSeats ?? x.maxCapacity), 0);
+            const Chevron = open ? ChevronUp : ChevronDown;
 
             return (
-              <div
+              <section
                 key={course.id}
-                className="bg-white rounded-3xl p-6 border border-gray-100 shadow-sm hover:shadow-md transition-all flex flex-col justify-between relative group border-t-4 border-t-[#b83a00]"
+                className={`bg-white rounded-2xl border shadow-sm ${open ? 'border-[#eda482]' : 'border-gray-100'}`}
               >
-                <div>
-                  {/* Top Badges */}
-                  <div className="flex items-center justify-between mb-4">
-                    <span className={`px-3 py-1 rounded-xl text-xs font-extrabold shadow-sm ${badgeColorClass}`}>
-                      {course.courseCode}
+                <button
+                  aria-expanded={open}
+                  onClick={() => setOpenCourseId(open ? null : course.id)}
+                  className="w-full flex items-center gap-3 p-4 text-left rounded-2xl hover:bg-orange-50/50"
+                >
+                  <span className={`shrink-0 px-3 py-1 rounded-xl text-xs font-extrabold ${badgeColorClass}`}>
+                    {course.courseCode}
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block font-bold text-gray-900">{course.courseName}</span>
+                    <span className="block text-xs text-gray-500">
+                      {course.credits} หน่วยกิต · {course.sections.length} กลุ่ม ·{' '}
+                      {freeSeats > 0 ? `ว่าง ${freeSeats} ที่` : 'เต็ม'}
                     </span>
-                    <span className="text-xs font-semibold text-gray-400">
-                      💳 {course.credits} Credits
+                  </span>
+                  {mine && (
+                    <span
+                      className={`shrink-0 text-xs font-bold px-2.5 py-1 rounded-lg ${
+                        mine.status === 'confirmed' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'
+                      }`}
+                    >
+                      {mine.status === 'confirmed' ? 'ได้ที่นั่งแล้ว' : 'อยู่ในคิว'}
                     </span>
-                  </div>
-
-                  {/* Course Title & Description */}
-                  <h3 className="text-lg font-bold text-gray-900 mb-2 leading-snug">
-                    {course.courseName}
-                  </h3>
-
-                  {/* Section Selector Dropdown if multiple sections exist */}
-                  {course.sections.length > 1 ? (
-                    <div className="mb-4">
-                      <label className="block text-[11px] font-bold text-gray-400 mb-1">เลือกกลุ่มเรียน (Section):</label>
-                      <select
-                        value={section?.id}
-                        onChange={(e) =>
-                          setSelectedSections((prev) => ({ ...prev, [course.id]: e.target.value }))
-                        }
-                        className="w-full bg-[#f3f3f8] text-xs font-semibold text-gray-800 rounded-xl px-3 py-2 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#b83a00]"
-                      >
-                        {course.sections.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            Section {s.sectionCode} - {s.instructorName || 'อาจารย์ประจำ'}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  ) : (
-                    <p className="text-xs text-gray-500 line-clamp-2 mb-4 leading-relaxed">
-                      อาจารย์ผู้สอน: {section?.instructorName || 'อาจารย์ประจำภาควิชา'} | Section{' '}
-                      {section?.sectionCode || '01'}
-                    </p>
                   )}
+                  <Chevron className="w-5 h-5 shrink-0 text-[#b83a00]" />
+                </button>
 
-                  {/* Schedule Time & Real-time Seats */}
-                  <div className="space-y-2 mb-6">
-                    <div className="flex items-center gap-2 text-xs font-medium text-gray-600">
-                      <Clock className="w-4 h-4 text-orange-500" />
-                      <span>{section?.dayTime || 'จ. พ. 09:00 - 10:30 น.'}</span>
-                    </div>
+                {open && (
+                <ul className="divide-y divide-gray-100 border-t border-gray-100 px-4">
+                  {course.sections.map((section) => {
+                    const countdown = formatRemainingDays(section.registrationCloseAt);
+                    const isClosed = countdown?.isClosed ?? false;
+                    const remaining = section.remainingSeats ?? section.maxCapacity;
+                    const isFull = remaining <= 0;
+                    const enrolled = enrollments.find((e) => e.sectionId === section.id);
+                    const clash = enrollments.find(
+                      (e) =>
+                        e.section.course.courseCode !== course.courseCode &&
+                        overlaps(e.section.dayTime, section.dayTime),
+                    );
+                    const blocked = isClosed
+                      ? 'ปิดลงทะเบียนแล้ว'
+                      : mine
+                      ? `ลงกลุ่ม ${mine.section.sectionCode} ไว้แล้ว`
+                      : overLimit
+                      ? `หน่วยกิตจะเกิน ${MAX_CREDITS}`
+                      : null;
+                    const isPending = section.id in pending;
+                    const failure = failures[section.id];
 
-                    <div className="flex items-center gap-2 text-xs font-medium">
-                      <Users className="w-4 h-4 text-[#b83a00]" />
-                      <span className={isFull ? 'text-red-500 font-bold' : 'text-emerald-600 font-bold'}>
-                        {isFull
-                          ? `ที่นั่งเต็มแล้ว (${section?.maxCapacity}/${section?.maxCapacity})`
-                          : `เหลือ ${remaining} จาก ${section?.maxCapacity} ที่นั่ง`}
-                      </span>
-                    </div>
-
-                    {/* Registration Countdown Badge */}
-                    {countdown && (
-                      <div
-                        className={`mt-2 px-3 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 ${countdown.colorClass}`}
+                    return (
+                      <li
+                        key={section.id}
+                        className="py-3 grid gap-2 sm:grid-cols-[1.4fr_1.4fr_1fr_13rem] sm:items-center sm:gap-4 text-sm"
                       >
-                        <Sparkles className="w-3.5 h-3.5 shrink-0 text-orange-500" />
-                        <span>{countdown.text}</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
+                        <div>
+                          <p className="font-bold text-gray-900">กลุ่ม {section.sectionCode}</p>
+                          <p className="text-xs text-gray-500">{section.instructorName || 'อาจารย์ประจำภาควิชา'}</p>
+                        </div>
+                        <div>
+                          <p className="flex items-center gap-2 text-gray-700">
+                            <Clock className="w-4 h-4 shrink-0 text-orange-500" />
+                            {section.dayTime || 'ยังไม่ระบุเวลาเรียน'}
+                          </p>
+                          {!enrolled && !blocked && clash && (
+                            <p className="flex items-center gap-2 text-xs font-semibold text-amber-800 mt-1">
+                              <AlertTriangle className="w-4 h-4 shrink-0" />
+                              เวลาชนกับ {clash.section.course.courseCode}
+                            </p>
+                          )}
+                        </div>
+                        <div>
+                          <p className={`flex items-center gap-2 font-bold ${isFull ? 'text-red-600' : 'text-emerald-700'}`}>
+                            <Users className="w-4 h-4 shrink-0" />
+                            {isFull ? 'เต็ม' : `เหลือ ${remaining}/${section.maxCapacity}`}
+                          </p>
+                          {countdown && <p className="text-xs text-gray-500">{countdown.text}</p>}
+                        </div>
 
-                {/* Action Button */}
-                <div>
-                  {isRegistrationClosed ? (
-                    <button
-                      disabled
-                      className="w-full py-3.5 rounded-2xl bg-gray-100 text-gray-500 border border-gray-200 font-bold text-sm flex items-center justify-center gap-2 cursor-not-allowed opacity-80"
-                    >
-                      <XCircle className="w-4 h-4 text-gray-400" />
-                      <span>ปิดลงทะเบียนแล้ว (Closed)</span>
-                    </button>
-                  ) : enrolledStatusMap[section?.id] === 'confirmed' ? (
-                    <button
-                      disabled
-                      className="w-full py-3.5 rounded-2xl bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-sm flex items-center justify-center gap-2 cursor-not-allowed opacity-90 shadow-sm"
-                    >
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      <span>ลงทะเบียนสำเร็จแล้ว (Enrolled)</span>
-                    </button>
-                  ) : enrolledStatusMap[section?.id] === 'waitlisted' ? (
-                    <button
-                      disabled
-                      className="w-full py-3.5 rounded-2xl bg-amber-50 text-amber-800 border border-amber-200 font-bold text-sm flex items-center justify-center gap-2 cursor-not-allowed opacity-90 shadow-sm"
-                    >
-                      <Clock className="w-4 h-4 text-amber-600" />
-                      <span>อยู่ในคิวสำรองแล้ว (Waitlisted)</span>
-                    </button>
-                  ) : isFull ? (
-                    <button
-                      onClick={() => handleRegister(section.id)}
-                      className="w-full py-3.5 rounded-2xl bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-sm flex items-center justify-center gap-2 transition-colors border border-amber-200"
-                    >
-                      <PlusCircle className="w-4 h-4" />
-                      <span>ต่อคิวสำรอง (Waitlist)</span>
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => handleRegister(section.id)}
-                      disabled={registeringSectionId === section.id}
-                      className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#b83a00] to-[#992d00] hover:from-[#a03200] hover:to-[#802400] text-white font-bold text-sm shadow-md shadow-orange-900/10 flex items-center justify-center gap-2 transition-all hover:scale-[1.01] active:scale-[0.99] disabled:opacity-50"
-                    >
-                      {registeringSectionId === section.id ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <>
-                          <PlusCircle className="w-4 h-4" />
-                          <span>Add to Registration</span>
-                        </>
-                      )}
-                    </button>
-                  )}
-                </div>
-              </div>
+                        <div>
+                          {enrolled ? (
+                            <Link
+                              to="/my-courses"
+                              className={`w-full py-2.5 rounded-xl border font-bold text-sm flex items-center justify-center gap-2 ${
+                                enrolled.status === 'confirmed'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                              }`}
+                            >
+                              <CheckCircle2 className="w-4 h-4" />
+                              {enrolled.status === 'confirmed' ? 'ได้ที่นั่งแล้ว' : `คิวที่ ${enrolled.waitlistPosition}`}
+                            </Link>
+                          ) : isPending ? (
+                            <p role="status" className="w-full py-2.5 rounded-xl bg-orange-50 text-[#b83a00] font-bold flex items-center justify-center gap-2">
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                              กำลังเข้าคิว…
+                            </p>
+                          ) : blocked ? (
+                            <p className="w-full py-2.5 px-2 rounded-xl bg-gray-100 text-gray-600 font-bold text-xs flex items-center justify-center gap-2 text-center">
+                              <XCircle className="w-4 h-4 shrink-0" />
+                              {blocked}
+                            </p>
+                          ) : confirmingId === section.id ? (
+                            <div role="group" aria-label="ยืนยันการลงทะเบียน" className="rounded-xl border border-orange-200 bg-orange-50 p-2.5">
+                              <p className="text-xs font-bold text-[#8c2800] mb-2 text-center">
+                                {isFull ? 'ต่อคิวสำรอง' : 'ลงทะเบียน'} {course.courseCode} กลุ่ม {section.sectionCode}?
+                              </p>
+                              <div className="flex gap-2">
+                                <button
+                                  autoFocus
+                                  onClick={() => handleRegister(section.id)}
+                                  className="flex-1 py-2 rounded-lg bg-[#b83a00] hover:bg-[#992d00] text-white text-xs font-bold"
+                                >
+                                  ยืนยัน
+                                </button>
+                                <button
+                                  onClick={() => setConfirmingId(null)}
+                                  className="flex-1 py-2 rounded-lg bg-white border border-gray-200 text-gray-700 text-xs font-bold"
+                                >
+                                  ยกเลิก
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={() => setConfirmingId(section.id)}
+                              aria-label={`ลงทะเบียน ${course.courseCode} กลุ่ม ${section.sectionCode}`}
+                              className={`w-full py-2.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 ${
+                                isFull
+                                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200'
+                                  : 'bg-gradient-to-r from-[#b83a00] to-[#992d00] hover:from-[#a03200] hover:to-[#802400] text-white'
+                              }`}
+                            >
+                              <PlusCircle className="w-4 h-4" />
+                              {isFull ? 'ต่อคิวสำรอง' : 'ลงทะเบียน'}
+                            </button>
+                          )}
+                          {failure && !enrolled && (
+                            <p role="alert" className="mt-1 text-xs font-semibold text-red-700">{failure}</p>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                )}
+              </section>
             );
           })}
         </div>
       )}
 
-      {/* Live Queue Progress Modal (Matching Image 3 Tracker Style) */}
-      {showQueueModal && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-8 shadow-2xl border border-gray-100 animate-in fade-in zoom-in duration-200">
-            <div className="text-center mb-6">
-              <div className="w-14 h-14 rounded-2xl bg-orange-100 text-[#b83a00] flex items-center justify-center mx-auto mb-3">
-                <Sparkles className="w-7 h-7" />
-              </div>
-              <h2 className="text-2xl font-black text-gray-900">ลงทะเบียนเรียน & ติดตามคิว</h2>
-              <p className="text-xs text-gray-400 mt-1">
-                 requestId: {requestId || 'กำลังออกบัตรคิว...'}
-              </p>
-            </div>
+      {!loading && !loadError && courses.length === 0 && (
+        <p className="bg-white rounded-3xl p-8 text-center text-sm text-gray-500 border border-gray-100">
+          ไม่พบวิชา ลองเปลี่ยนคำค้นหาหรือตัวกรอง
+        </p>
+      )}
+      {!loading && courses.length < total && (
+        <button
+          onClick={() => setLimit(limit + PAGE_SIZE)}
+          className="w-full mt-3 py-3 rounded-2xl text-sm font-bold text-[#b83a00] hover:bg-orange-50"
+        >
+          แสดงเพิ่มอีก {Math.min(PAGE_SIZE, total - courses.length)} วิชา
+        </button>
+      )}
 
-            {/* Status Content */}
-            {queueStatus === 'queued' && (
-              <div className="bg-orange-50/70 p-6 rounded-2xl border border-orange-100 text-center space-y-4 mb-6">
-                <div className="w-16 h-16 rounded-full border-4 border-[#b83a00] border-t-transparent animate-spin mx-auto"></div>
-                <div>
-                  <h4 className="font-bold text-gray-900 text-base">กำลังต่อคิวประมวลผล...</h4>
-                  <p className="text-xs text-gray-500 mt-1">
-                    คำขอเข้าสู่คิวแล้ว ระบบกำลังตัดเก้าอี้เรียนแบบ Atomic ใน RAM
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {queueStatus === 'confirmed' && (
-              <div className="bg-emerald-50 p-6 rounded-2xl border border-emerald-100 text-center space-y-3 mb-6">
-                <CheckCircle2 className="w-16 h-16 text-emerald-500 mx-auto" />
-                <div>
-                  <h4 className="font-extrabold text-emerald-900 text-lg">🎉 ลงทะเบียนสำเร็จ! (Confirmed)</h4>
-                  <p className="text-xs text-emerald-700 mt-1">
-                    คุณได้รับการยืนยันที่นั่งเรียบร้อยแล้ว บันทึกลงระบบแล้ว
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {queueStatus === 'waitlisted' && (
-              <div className="bg-amber-50 p-6 rounded-2xl border border-amber-100 text-center space-y-3 mb-6">
-                <div className="w-16 h-16 rounded-full bg-amber-100 text-amber-700 font-black text-xl flex items-center justify-center mx-auto">
-                  #{queueDetails?.waitlistPosition || 1}
-                </div>
-                <div>
-                  <h4 className="font-extrabold text-amber-900 text-lg">⏳ ติดคิวสำรอง (Waitlisted)</h4>
-                  <p className="text-xs text-amber-700 mt-1">
-                    วิชานี้ที่นั่งเต็มแล้ว คุณอยู่อันดับคิวสำรองที่ #{queueDetails?.waitlistPosition || 1} หากมีคนยกเลิกจะถูกดึงแทนที่อัตโนมัติ
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {queueStatus === 'rejected' && (
-              <div className="bg-red-50 p-6 rounded-2xl border border-red-100 text-center space-y-3 mb-6">
-                <XCircle className="w-16 h-16 text-red-500 mx-auto" />
-                <div>
-                  <h4 className="font-extrabold text-red-900 text-lg">❌ ลงทะเบียนไม่สำเร็จ</h4>
-                  <p className="text-xs text-red-700 mt-1">
-                    {queueDetails?.reason || 'คุณเคยลงทะเบียนวิชานี้ไปแล้ว'}
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* Modal Actions */}
-            <div className="flex gap-3">
-              <button
-                onClick={() => setShowQueueModal(false)}
-                className="w-full py-3.5 rounded-2xl bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-sm transition-colors"
-              >
-                ปิดหน้าต่าง
-              </button>
-
-              <button
-                onClick={() => navigate('/my-courses')}
-                className="w-full py-3.5 rounded-2xl bg-[#b83a00] hover:bg-[#a03200] text-white font-bold text-sm transition-colors shadow-md shadow-orange-950/20"
-              >
-                ไปที่วิชาของฉัน ➔
-              </button>
-            </div>
-          </div>
+      {toast && (
+        <div
+          role="status"
+          className={`fixed bottom-6 right-6 left-6 sm:left-auto z-50 max-w-sm rounded-2xl px-5 py-3.5 text-sm font-bold text-white shadow-xl ${
+            toast.ok ? 'bg-emerald-700' : 'bg-red-700'
+          }`}
+        >
+          {toast.text}
         </div>
       )}
     </div>

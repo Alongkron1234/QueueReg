@@ -404,7 +404,7 @@ export const AdminDashboardPage: React.FC = () => {
                 <button
                   onClick={handleReconcileAll}
                   disabled={reconcilingAll}
-                  className="py-2 px-3.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                  className="py-2 px-3.5 rounded-xl bg-white border border-[#eda482] hover:bg-orange-50 text-[#b83a00] font-bold text-xs flex items-center gap-1.5 transition-colors disabled:opacity-50"
                   title="กระทบยอดข้อมูล Redis RAM ทั้งหมดให้ตรงกับ PostgreSQL"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${reconcilingAll ? 'animate-spin' : ''}`} />
@@ -476,7 +476,7 @@ export const AdminDashboardPage: React.FC = () => {
                             <button
                               onClick={() => handleReconcileSection(sec.id)}
                               disabled={reconcilingSectionId === sec.id}
-                              className="py-2 px-3 rounded-xl bg-blue-600 text-white font-bold text-xs hover:bg-blue-700 transition-all shadow-sm flex items-center gap-1.5 disabled:opacity-50"
+                              className="py-2 px-3 rounded-xl bg-orange-50 border border-[#eda482] text-[#b83a00] font-bold text-xs hover:bg-orange-100 transition-colors flex items-center gap-1.5 disabled:opacity-50"
                               title="กระทบยอดข้อมูลระหว่าง PostgreSQL และ Redis"
                             >
                               {reconcilingSectionId === sec.id ? (
@@ -492,7 +492,7 @@ export const AdminDashboardPage: React.FC = () => {
                             <button
                               onClick={() => handlePreloadSeats(sec.id)}
                               disabled={preloadingSectionId === sec.id}
-                              className="py-2 px-3 rounded-xl bg-gradient-to-r from-[#b83a00] to-[#992d00] text-white font-bold text-xs hover:from-[#a03200] hover:to-[#802400] transition-all shadow-sm flex items-center gap-1.5 disabled:opacity-50"
+                              className="py-2 px-3 rounded-xl bg-white border border-gray-200 text-gray-700 font-bold text-xs hover:bg-gray-50 transition-colors flex items-center gap-1.5 disabled:opacity-50"
                             >
                               {preloadingSectionId === sec.id ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search, Bell, User as UserIcon, GraduationCap } from 'lucide-react';
+import { Search, User as UserIcon, GraduationCap } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 interface HeaderBarProps {
@@ -18,23 +18,20 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({ onSearch }) => {
       </div>
 
       {/* Center Search Bar */}
+      {onSearch && (
       <div className="relative max-w-md w-full mx-4 hidden sm:block">
         <input
           type="text"
-          placeholder="Search courses, instructors..."
-          onChange={(e) => onSearch?.(e.target.value)}
+          placeholder="ค้นหาวิชา อาจารย์..."
+          onChange={(e) => onSearch(e.target.value)}
           className="w-full bg-white/20 backdrop-blur-md text-white placeholder-white/70 text-sm rounded-xl py-2 pl-10 pr-4 focus:outline-none focus:ring-2 focus:ring-white/40 transition-all border border-white/10"
         />
         <Search className="w-4 h-4 text-white/80 absolute left-3.5 top-2.5" />
       </div>
+      )}
 
       {/* Right User Controls */}
       <div className="flex items-center gap-3">
-        <button className="p-2 rounded-xl bg-white/10 hover:bg-white/20 transition-colors relative">
-          <Bell className="w-5 h-5 text-white" />
-          <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-yellow-400 rounded-full"></span>
-        </button>
-
         <div className="flex items-center gap-2 pl-2 border-l border-white/20">
           <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center text-white font-bold text-sm">
             <UserIcon className="w-4 h-4" />

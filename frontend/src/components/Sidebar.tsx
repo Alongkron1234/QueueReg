@@ -6,8 +6,6 @@ import {
   BookOpen,
   Calendar,
   Layers,
-  Settings,
-  HelpCircle,
   LogOut,
   Zap,
 } from 'lucide-react';
@@ -53,20 +51,6 @@ export const Sidebar: React.FC = () => {
         {/* Main Nav Links */}
         <nav className="space-y-1.5">
           <NavLink
-            to="/my-courses"
-            className={({ isActive }) =>
-              `flex items-center gap-3.5 px-4 py-3 rounded-xl text-sm font-medium transition-all ${
-                isActive
-                  ? 'bg-gradient-to-r from-[#e65100] to-[#ff6f00] text-white shadow-md shadow-orange-500/20 font-semibold'
-                  : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-              }`
-            }
-          >
-            <GraduationCap className="w-5 h-5" />
-            <span>My Courses</span>
-          </NavLink>
-
-          <NavLink
             to="/courses"
             className={({ isActive }) =>
               `flex items-center gap-3.5 px-4 py-3 rounded-xl text-sm font-medium transition-all ${
@@ -77,7 +61,21 @@ export const Sidebar: React.FC = () => {
             }
           >
             <BookOpen className="w-5 h-5" />
-            <span>Catalog</span>
+            <span>ลงทะเบียน</span>
+          </NavLink>
+
+          <NavLink
+            to="/my-courses"
+            className={({ isActive }) =>
+              `flex items-center gap-3.5 px-4 py-3 rounded-xl text-sm font-medium transition-all ${
+                isActive
+                  ? 'bg-gradient-to-r from-[#e65100] to-[#ff6f00] text-white shadow-md shadow-orange-500/20 font-semibold'
+                  : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+              }`
+            }
+          >
+            <GraduationCap className="w-5 h-5" />
+            <span>วิชาของฉัน</span>
           </NavLink>
 
           <NavLink
@@ -91,7 +89,7 @@ export const Sidebar: React.FC = () => {
             }
           >
             <Calendar className="w-5 h-5" />
-            <span>Schedule & Queue</span>
+            <span>ตารางเรียน</span>
           </NavLink>
 
           {isAdmin && (
@@ -106,7 +104,7 @@ export const Sidebar: React.FC = () => {
               }
             >
               <Layers className="w-5 h-5" />
-              <span>Admin Dashboard</span>
+              <span>แผงควบคุมระบบ</span>
             </NavLink>
           )}
         </nav>
@@ -117,26 +115,18 @@ export const Sidebar: React.FC = () => {
           className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-[#b83a00] to-[#d94b00] hover:from-[#a03200] hover:to-[#c44100] text-white font-bold text-sm shadow-lg shadow-orange-700/25 flex items-center justify-center gap-2 transition-all hover:scale-[1.02] active:scale-[0.98]"
         >
           <Zap className="w-4 h-4 fill-white" />
-          <span>Register Now</span>
+          <span>ลงทะเบียนเลย</span>
         </button>
       </div>
 
-      {/* Footer Nav Links */}
-      <div className="space-y-1 border-t border-gray-100 pt-4">
-        <button className="w-full flex items-center gap-3.5 px-4 py-2.5 rounded-xl text-sm font-medium text-gray-500 hover:bg-gray-50 hover:text-gray-900 transition-colors">
-          <Settings className="w-5 h-5" />
-          <span>Settings</span>
-        </button>
-        <button className="w-full flex items-center gap-3.5 px-4 py-2.5 rounded-xl text-sm font-medium text-gray-500 hover:bg-gray-50 hover:text-gray-900 transition-colors">
-          <HelpCircle className="w-5 h-5" />
-          <span>Help</span>
-        </button>
+      {/* Footer */}
+      <div className="border-t border-gray-100 pt-4">
         <button
           onClick={handleLogout}
           className="w-full flex items-center gap-3.5 px-4 py-2.5 rounded-xl text-sm font-medium text-red-500 hover:bg-red-50 transition-colors"
         >
           <LogOut className="w-5 h-5" />
-          <span>Logout</span>
+          <span>ออกจากระบบ</span>
         </button>
       </div>
     </aside>

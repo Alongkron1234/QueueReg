@@ -6,7 +6,7 @@ import { Sidebar } from './components/Sidebar';
 import { LoginPage } from './pages/LoginPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { MyCoursesPage } from './pages/MyCoursesPage';
-import { LiveQueuePage } from './pages/LiveQueuePage';
+import { SchedulePage } from './pages/SchedulePage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 
 // Main Layout Wrapper displaying Sidebar for authenticated pages
@@ -55,7 +55,7 @@ export const App: React.FC = () => {
               path="/registrations"
               element={
                 <ProtectedRoute>
-                  <LiveQueuePage />
+                  <SchedulePage />
                 </ProtectedRoute>
               }
             />

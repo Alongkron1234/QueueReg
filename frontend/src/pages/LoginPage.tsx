@@ -1,12 +1,19 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { GraduationCap, Lock, Mail, ArrowRight, BookOpen, AlertCircle } from 'lucide-react';
+import { GraduationCap, Lock, Mail, ArrowRight, Loader2, BookOpen, AlertCircle } from 'lucide-react';
+
+// Demo accounts seeded by backend/prisma/seed.ts.
+const DEMO_PASSWORD = 'password123';
+const DEMO_ACCOUNTS = [
+  { email: 'somsak@student.ac.th', label: 'นักศึกษาปี 4', name: '🎓 สมศักดิ์', color: 'bg-orange-50 text-[#b83a00] hover:bg-orange-100' },
+  { email: 'chujai@student.ac.th', label: 'นักศึกษาปี 1', name: '🎓 ชูใจ', color: 'bg-blue-50 text-blue-700 hover:bg-blue-100' },
+  { email: 'admin@coursereg.ac.th', label: 'ผู้ดูแลระบบ', name: '🔑 Admin', color: 'bg-purple-50 text-purple-700 hover:bg-purple-100' },
+];
 
 export const LoginPage: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -30,182 +37,156 @@ export const LoginPage: React.FC = () => {
 
   const handleQuickLogin = async (quickEmail: string) => {
     setEmail(quickEmail);
-    setPassword('password123');
+    setPassword(DEMO_PASSWORD);
     setError('');
     setLoading(true);
 
     try {
-      await login(quickEmail, 'password123');
+      await login(quickEmail, DEMO_PASSWORD);
       navigate('/courses');
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Login ไม่สำเร็จ');
+      setError(err.response?.data?.message || 'เข้าสู่ระบบด้วยบัญชีทดลองไม่สำเร็จ');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-[#f4f4f8] flex items-center justify-center p-4 sm:p-6 lg:p-8 font-sans">
-      <div className="max-w-5xl w-full bg-white rounded-3xl shadow-xl overflow-hidden grid grid-cols-1 md:grid-cols-2 border border-gray-100/80">
-        
-        {/* Left Side: Brand Illustration Panel */}
-        <div className="bg-gradient-to-br from-[#f8ede6] via-[#f0dcd0] to-[#e8cbbe] p-8 sm:p-12 flex flex-col justify-between relative overflow-hidden">
-          <div className="flex items-center gap-2.5 z-10">
-            <div className="w-9 h-9 rounded-xl bg-[#b83a00] flex items-center justify-center text-white shadow-md">
-              <GraduationCap className="w-5 h-5" />
-            </div>
-            <span className="text-xl font-black text-[#b83a00] tracking-tight">UniReg</span>
+    <div className="login-page flex min-h-screen items-center justify-center bg-[#f4f4f8] p-4 sm:p-6 lg:p-8">
+      <div className="grid w-full max-w-5xl overflow-hidden rounded-3xl border border-gray-100 bg-white shadow-xl md:grid-cols-2">
+        <section
+          aria-label="เกี่ยวกับระบบ"
+          className="relative hidden flex-col justify-between overflow-hidden bg-gradient-to-br from-[#f8ede6] via-[#f0dcd0] to-[#e8cbbe] p-12 md:flex"
+        >
+          <div className="z-10 flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#b83a00] text-white shadow-md">
+              <GraduationCap className="h-5 w-5" aria-hidden />
+            </span>
+            <span className="text-xl font-extrabold tracking-tight text-[#b83a00]">QueueReg</span>
           </div>
 
-          <div className="my-8 z-10 flex flex-col items-center text-center">
-            <div className="w-64 h-64 bg-white/70 backdrop-blur-md rounded-3xl p-6 shadow-lg border border-white/60 flex flex-col items-center justify-center mb-6">
-              <div className="w-20 h-20 rounded-full bg-orange-100 flex items-center justify-center text-[#b83a00] mb-4">
-                <BookOpen className="w-10 h-10" />
+          <div className="z-10 my-8 flex flex-col items-center text-center">
+            <div className="mb-6 flex h-64 w-64 flex-col items-center justify-center rounded-3xl border border-white/60 bg-white/70 p-6 shadow-lg backdrop-blur-md">
+              <div className="mb-4 flex h-20 w-20 items-center justify-center rounded-full bg-orange-100 text-[#b83a00]">
+                <BookOpen className="h-10 w-10" aria-hidden />
               </div>
-              <h3 className="font-bold text-gray-800 text-lg">Academic Portal</h3>
-              <p className="text-xs text-gray-500 mt-1">High-Concurrency Registration System</p>
+              <p className="text-lg font-bold text-[#1a1b20]">Academic Portal</p>
+              <p className="mt-1 text-xs text-[#5c5f69]">High-Concurrency Registration System</p>
             </div>
-            <p className="text-sm text-gray-600 font-medium max-w-xs">
+            <p className="max-w-xs text-sm font-medium text-[#44464f]">
               ระบบลงทะเบียนเรียนอัจฉริยะ รองรับคำขอพร้อมกัน ไร้กังวลเรื่องค้างหรือเก้าอี้เกิน
             </p>
           </div>
 
-          <div className="text-xs text-gray-400 z-10 text-center">
-            © 2026 UniReg Academic Network. All rights reserved.
+          <p className="z-10 text-center text-xs text-[#5c5f69]">ระบบลงทะเบียนเรียน QueueReg</p>
+
+          <div aria-hidden className="absolute -bottom-12 -left-12 h-48 w-48 rounded-full bg-orange-400/20 blur-2xl" />
+          <div aria-hidden className="absolute -top-12 -right-12 h-48 w-48 rounded-full bg-red-400/20 blur-2xl" />
+        </section>
+
+        <div className="flex flex-col justify-center p-6 sm:p-10">
+          <div className="mb-6 flex items-center gap-2.5 md:hidden">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#b83a00] text-white">
+              <GraduationCap className="h-5 w-5" aria-hidden />
+            </span>
+            <span className="text-lg font-bold text-[#1a1b20]">QueueReg</span>
           </div>
 
-          {/* Decorative Blur Circles */}
-          <div className="absolute -bottom-12 -left-12 w-48 h-48 bg-orange-400/20 rounded-full blur-2xl"></div>
-          <div className="absolute -top-12 -right-12 w-48 h-48 bg-red-400/20 rounded-full blur-2xl"></div>
-        </div>
-
-        {/* Right Side: Login Form */}
-        <div className="p-8 sm:p-12 flex flex-col justify-center bg-white">
-          <div className="mb-8">
-            <div className="flex items-center gap-2 text-[#b83a00] mb-2">
-              <GraduationCap className="w-6 h-6" />
-              <span className="font-bold text-base">UniReg</span>
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-black text-gray-900 tracking-tight">
-              เข้าสู่ระบบเครือข่ายวิชาการ
-            </h2>
-            <p className="text-sm text-gray-500 mt-1">
-              กรุณาเข้าสู่ระบบด้วยรหัสนักศึกษาและรหัสผ่านของคุณ
-            </p>
-          </div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-[#1a1b20] sm:text-3xl">เข้าสู่ระบบ</h1>
+          <p className="mt-1.5 text-sm text-[#44464f]">ใช้อีเมลมหาวิทยาลัยและรหัสผ่านของคุณ</p>
 
           {error && (
-            <div className="mb-6 p-4 rounded-2xl bg-red-50 border border-red-100 flex items-center gap-3 text-red-600 text-sm">
-              <AlertCircle className="w-5 h-5 shrink-0" />
-              <span>{error}</span>
+            <div className="mt-5">
+              <div
+                role="alert"
+                className="flex items-start gap-3 rounded-xl border border-[#f3c1bd] bg-[#fdecea] px-4 py-3 text-sm font-medium text-[#b3261e]"
+              >
+                <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
+                <p>{error}</p>
+              </div>
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-5">
-            {/* Input 1: Student ID / Email */}
+          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-                รหัสนักศึกษา / อีเมล (Student ID / Email)
+              <label htmlFor="login-email" className="mb-1.5 block text-sm font-medium text-[#1a1b20]">
+                อีเมล
               </label>
               <div className="relative">
+                <Mail
+                  className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#5c5f69]"
+                  aria-hidden
+                />
                 <input
+                  id="login-email"
                   type="email"
                   required
-                  placeholder="เช่น somsak@student.ac.th"
+                  autoComplete="username"
+                  placeholder="somsak@student.ac.th"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full bg-[#f3f3f8] text-gray-900 text-sm rounded-2xl py-3.5 pl-11 pr-4 focus:outline-none focus:ring-2 focus:ring-[#b83a00] transition-all border border-transparent focus:bg-white"
+                  className="w-full rounded-xl border border-transparent bg-[#f3f3f8] py-2.5 pr-3.5 pl-10 text-sm text-[#1a1b20] transition-colors placeholder:text-[#5c5f69] focus:border-[#b83a00] focus:bg-white focus:outline-2 focus:outline-[#b83a00]"
                 />
-                <Mail className="w-5 h-5 text-gray-400 absolute left-3.5 top-3.5" />
               </div>
             </div>
 
-            {/* Input 2: Password */}
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1.5">
-                รหัสผ่าน (Password)
+              <label htmlFor="login-password" className="mb-1.5 block text-sm font-medium text-[#1a1b20]">
+                รหัสผ่าน
               </label>
               <div className="relative">
+                <Lock
+                  className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#5c5f69]"
+                  aria-hidden
+                />
                 <input
+                  id="login-password"
                   type="password"
                   required
-                  placeholder="••••••••"
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full bg-[#f3f3f8] text-gray-900 text-sm rounded-2xl py-3.5 pl-11 pr-4 focus:outline-none focus:ring-2 focus:ring-[#b83a00] transition-all border border-transparent focus:bg-white"
+                  className="w-full rounded-xl border border-transparent bg-[#f3f3f8] py-2.5 pr-3.5 pl-10 text-sm text-[#1a1b20] transition-colors placeholder:text-[#5c5f69] focus:border-[#b83a00] focus:bg-white focus:outline-2 focus:outline-[#b83a00]"
                 />
-                <Lock className="w-5 h-5 text-gray-400 absolute left-3.5 top-3.5" />
               </div>
             </div>
 
-            {/* Checkbox & Forgot Password */}
-            <div className="flex items-center justify-between text-xs pt-1">
-              <label className="flex items-center gap-2 cursor-pointer text-gray-600">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
-                  className="rounded text-[#b83a00] focus:ring-[#b83a00]"
-                />
-                <span>จดจำฉัน</span>
-              </label>
-              <a href="#" className="font-semibold text-[#b83a00] hover:underline">
-                ลืมรหัสผ่าน?
-              </a>
-            </div>
-
-            {/* Submit Button */}
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full py-4 rounded-2xl bg-gradient-to-r from-[#b83a00] to-[#992c00] hover:from-[#a03200] hover:to-[#802400] text-white font-bold text-base shadow-lg shadow-orange-950/20 flex items-center justify-center gap-2 transition-all hover:scale-[1.01] active:scale-[0.99] disabled:opacity-50"
-            >
+            <button type="submit" disabled={loading} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#b83a00] to-[#992d00] px-5 py-2 text-base font-bold text-white shadow-md shadow-orange-900/15 transition-all hover:scale-[1.01] hover:from-[#a03200] hover:to-[#802400] active:scale-[0.99] disabled:opacity-55">
               {loading ? (
-                <div className="w-6 h-6 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                <>
+                  <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
+                  <span>กำลังเข้าสู่ระบบ…</span>
+                </>
               ) : (
                 <>
-                  <span>เข้าสู่ระบบ (Sign In)</span>
-                  <ArrowRight className="w-5 h-5" />
+                  <span>เข้าสู่ระบบ</span>
+                  <ArrowRight className="h-5 w-5" aria-hidden />
                 </>
               )}
             </button>
           </form>
 
-          {/* Quick-Login Preset Buttons for Fast Testing */}
-          <div className="mt-8 pt-6 border-t border-gray-100">
-            <p className="text-xs font-semibold text-gray-400 mb-3 text-center">
-              ⚡ ทางลัดกดทดสอบ Login ทันที (Quick Test Accounts):
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('somsak@student.ac.th')}
-                className="py-2.5 px-2 bg-orange-50 hover:bg-orange-100 text-[#b83a00] rounded-xl text-xs font-bold transition-colors text-center"
-              >
-                🎓 ปี 4 (สมศักดิ์)
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('chujai@student.ac.th')}
-                className="py-2.5 px-2 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-xl text-xs font-bold transition-colors text-center"
-              >
-                🎓 ปี 1 (ชูใจ)
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('admin@coursereg.ac.th')}
-                className="py-2.5 px-2 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded-xl text-xs font-bold transition-colors text-center"
-              >
-                🔑 Admin
-              </button>
+          <section aria-labelledby="demo-title" className="mt-8 border-t border-[#ececf1] pt-5">
+            <h2 id="demo-title" className="text-sm font-semibold text-[#1a1b20]">
+              บัญชีทดลอง
+            </h2>
+            <p className="mt-0.5 text-xs text-[#5c5f69]">กดเพื่อเข้าสู่ระบบทันที ไม่ต้องกรอกข้อมูล</p>
+            <div className="mt-3 grid gap-2 sm:grid-cols-3">
+              {DEMO_ACCOUNTS.map((account) => (
+                <button
+                  key={account.email}
+                  type="button"
+                  disabled={loading}
+                  onClick={() => handleQuickLogin(account.email)}
+                  className={`flex flex-col items-center justify-center rounded-xl px-2 py-2.5 font-bold transition-colors disabled:opacity-55 ${account.color}`}
+                >
+                  <span className="text-sm">{account.name}</span>
+                  <span className="text-xs font-normal">{account.label}</span>
+                </button>
+              ))}
             </div>
-          </div>
-
-          <p className="text-xs text-gray-400 text-center mt-6">
-            พบปัญหาการใช้งาน? <a href="#" className="text-[#b83a00] font-semibold hover:underline">ติดต่อสำนักทะเบียน</a>
-          </p>
+          </section>
         </div>
-
       </div>
     </div>
   );
