@@ -264,6 +264,9 @@ export class RegistrationsService {
       return this.processWaitlistPromotion(dto.sectionId);
     }
 
+    // Leave the Redis waitlist too, or a later free seat would be given to them.
+    await this.redisService.getClient().zrem(`waitlist:${dto.sectionId}`, user.id);
+
     return {
       statusCode: 200,
       message: 'ยกเลิกการลงทะเบียนวิชานี้เรียบร้อยแล้ว',
@@ -273,14 +276,18 @@ export class RegistrationsService {
 
   // Auto Re-allocation Helper: Promote first waitlisted student or restore seat count in Redis
   private async processWaitlistPromotion(sectionId: string) {
-    const waitlistCount = await this.redisService.zcard(`waitlist:${sectionId}`);
-
-    if (waitlistCount > 0) {
-      // Pop first student from Redis Sorted Set Waitlist
+    // Take students off the waitlist in order, skipping entries that are stale
+    // (no longer waitlisted in PostgreSQL).
+    while ((await this.redisService.zcard(`waitlist:${sectionId}`)) > 0) {
       const popped = await this.redisService.getClient().zpopmin(`waitlist:${sectionId}`, 1);
 
       if (popped && popped.length >= 2) {
         const promotedStudentId = popped[0];
+
+        const waiting = await this.prisma.enrollment.findUnique({
+          where: { studentId_sectionId: { studentId: promotedStudentId, sectionId } },
+        });
+        if (waiting?.status !== 'waitlisted') continue;
 
         // Update enrollment in PostgreSQL from waitlisted -> confirmed
         const enrollment = await this.prisma.enrollment.update({

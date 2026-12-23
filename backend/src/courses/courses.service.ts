@@ -9,6 +9,9 @@ import { RedisService } from '../redis/redis.service';
 import { EventsGateway } from '../events/events.gateway';
 import { CreateCourseDto } from './dto/create-course.dto';
 import { CreateSectionDto } from './dto/create-section.dto';
+import { overlaps } from './day-time';
+
+export type CourseFilter = 'all' | 'available' | 'noclash';
 
 @Injectable()
 export class CoursesService {
@@ -96,6 +99,64 @@ export class CoursesService {
       },
       orderBy: { courseCode: 'asc' },
     });
+  }
+
+  // Search, filter and paginate courses, with live seat counts in one Redis call.
+  // Filtering happens in memory: fine for a few hundred courses.
+  async searchCourses(
+    studentId: string,
+    { q, filter, page, limit }: { q: string; filter: CourseFilter; page: number; limit: number },
+  ) {
+    const contains = { contains: q, mode: 'insensitive' as const };
+    const courses = await this.prisma.course.findMany({
+      where: q
+        ? {
+            OR: [
+              { courseCode: contains },
+              { courseName: contains },
+              { sections: { some: { instructorName: contains } } },
+            ],
+          }
+        : undefined,
+      include: { sections: { orderBy: { sectionCode: 'asc' } } },
+      orderBy: { courseCode: 'asc' },
+    });
+
+    const sections = courses.flatMap((c) => c.sections);
+    const counts = sections.length
+      ? await this.redisService.getClient().mget(sections.map((x) => `seat_count:${x.id}`))
+      : [];
+    const seats = new Map(
+      sections.map((x, i) => {
+        const raw = counts[i];
+        return [x.id, raw === null ? x.maxCapacity : Math.max(0, parseInt(raw, 10))];
+      }),
+    );
+
+    let matched = courses.map((c) => ({
+      ...c,
+      sections: c.sections.map((x) => ({ ...x, remainingSeats: seats.get(x.id)! })),
+    }));
+
+    if (filter === 'available') {
+      matched = matched.filter((c) => c.sections.some((x) => x.remainingSeats > 0));
+    } else if (filter === 'noclash') {
+      const mine = await this.prisma.enrollment.findMany({
+        where: { studentId, status: { in: ['confirmed', 'waitlisted'] } },
+        include: { section: true },
+      });
+      const myCourses = new Set(mine.map((e) => e.section.courseId));
+      matched = matched.filter(
+        (c) =>
+          !myCourses.has(c.id) &&
+          c.sections.some((x) => !mine.some((e) => overlaps(e.section.dayTime, x.dayTime))),
+      );
+    }
+
+    return {
+      total: matched.length,
+      items: matched.slice((page - 1) * limit, page * limit),
+    };
   }
 
   async getCourseSections(courseId: string) {

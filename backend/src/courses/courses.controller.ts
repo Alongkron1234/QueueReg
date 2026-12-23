@@ -1,5 +1,5 @@
-import { Controller, Post, Get, Body, Param, UseGuards } from '@nestjs/common';
-import { CoursesService } from './courses.service';
+import { Controller, Post, Get, Body, Param, Query, Request, UseGuards } from '@nestjs/common';
+import { CoursesService, CourseFilter } from './courses.service';
 import { CreateCourseDto } from './dto/create-course.dto';
 import { CreateSectionDto } from './dto/create-section.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -58,6 +58,23 @@ export class CoursesController {
   @Get('courses')
   async getAllCourses() {
     return this.coursesService.getAllCourses();
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('courses/search')
+  async searchCourses(
+    @Request() req: any,
+    @Query('q') q?: string,
+    @Query('filter') filter?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.coursesService.searchCourses(req.user.id, {
+      q: String(q ?? '').trim().slice(0, 100),
+      filter: (['available', 'noclash'].includes(filter ?? '') ? filter : 'all') as CourseFilter,
+      page: Math.max(1, Number(page) || 1),
+      limit: Math.min(500, Math.max(1, Number(limit) || 20)),
+    });
   }
 
   @UseGuards(JwtAuthGuard)
