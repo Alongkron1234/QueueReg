@@ -66,7 +66,6 @@ export const AdminDashboardPage: React.FC = () => {
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [preloadingSectionId, setPreloadingSectionId] = useState<string | null>(null);
   const [reconcilingSectionId, setReconcilingSectionId] = useState<string | null>(null);
   const [reconcilingAll, setReconcilingAll] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -159,28 +158,6 @@ export const AdminDashboardPage: React.FC = () => {
     };
   }, []);
 
-  // Pre-load Seats to Redis
-  const handlePreloadSeats = async (sectionId: string) => {
-    setPreloadingSectionId(sectionId);
-    setMessage(null);
-
-    try {
-      const res = await api.post(`/admin/sections/${sectionId}/preload`);
-      setMessage({
-        type: 'success',
-        text: res.data.message || 'Pre-load จำนวนที่นั่งลง Redis เรียบร้อยแล้ว',
-      });
-      fetchStats();
-    } catch (err: any) {
-      setMessage({
-        type: 'error',
-        text: err.response?.data?.message || 'ไม่สามารถ Pre-load ที่นั่งลง Redis ได้',
-      });
-    } finally {
-      setPreloadingSectionId(null);
-    }
-  };
-
   // Reconcile Seats between Postgres DB (Source of Truth) and Redis RAM
   const handleReconcileSection = async (sectionId: string) => {
     setReconcilingSectionId(sectionId);
@@ -190,13 +167,13 @@ export const AdminDashboardPage: React.FC = () => {
       const res = await api.post(`/admin/sections/${sectionId}/reconcile`);
       setMessage({
         type: 'success',
-        text: `กระทบยอดสำเร็จ! (DB Confirmed: ${res.data.confirmedCount}/${res.data.maxCapacity} -> Redis RAM ตั้งค่าที่นั่งคงเหลือใหม่เป็น: ${res.data.newRedisSeats})`,
+        text: `ซิงก์แล้ว: ได้ที่นั่ง ${res.data.confirmedCount}/${res.data.maxCapacity} เหลือว่าง ${res.data.newRedisSeats}`,
       });
       fetchStats();
     } catch (err: any) {
       setMessage({
         type: 'error',
-        text: err.response?.data?.message || 'ไม่สามารถกระทบยอดที่นั่งได้',
+        text: err.response?.data?.message || 'ซิงก์ที่นั่งไม่สำเร็จ',
       });
     } finally {
       setReconcilingSectionId(null);
@@ -211,13 +188,13 @@ export const AdminDashboardPage: React.FC = () => {
       const res = await api.post('/admin/sections/reconcile-all');
       setMessage({
         type: 'success',
-        text: res.data.message || 'กระทบยอดข้อมูลทั้งหมดเรียบร้อยแล้ว',
+        text: `ซิงก์ที่นั่งครบ ${res.data.totalSections} กลุ่มแล้ว`,
       });
       fetchStats();
     } catch (err: any) {
       setMessage({
         type: 'error',
-        text: err.response?.data?.message || 'ไม่สามารถกระทบยอดที่นั่งทั้งหมดได้',
+        text: err.response?.data?.message || 'ซิงก์ที่นั่งทั้งหมดไม่สำเร็จ',
       });
     } finally {
       setReconcilingAll(false);
@@ -266,7 +243,7 @@ export const AdminDashboardPage: React.FC = () => {
         registrationOpenAt: openIso,
         registrationCloseAt: closeIso,
       });
-      setMessage({ type: 'success', text: `สร้าง Section ${sectionCode} พร้อม Pre-load ที่นั่งสำเร็จ` });
+      setMessage({ type: 'success', text: `สร้าง Section ${sectionCode} สำเร็จ` });
       setShowSectionModal(false);
       fetchStats();
     } catch (err: any) {
@@ -396,7 +373,7 @@ export const AdminDashboardPage: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="font-bold text-gray-900 text-lg">สถานะที่นั่งใน Redis RAM (Section Metrics)</h3>
-                  <p className="text-xs text-gray-400">ตรวจเช็คความจุที่นั่งคงเหลือและกด Pre-load Sync ได้ทันที</p>
+                  <p className="text-xs text-gray-400">ถ้าจำนวนที่ว่างไม่ตรงกับฐานข้อมูล กด "ซิงก์ที่นั่ง"</p>
                 </div>
               </div>
 
@@ -405,10 +382,10 @@ export const AdminDashboardPage: React.FC = () => {
                   onClick={handleReconcileAll}
                   disabled={reconcilingAll}
                   className="py-2 px-3.5 rounded-xl bg-white border border-[#eda482] hover:bg-orange-50 text-[#b83a00] font-bold text-xs flex items-center gap-1.5 transition-colors disabled:opacity-50"
-                  title="กระทบยอดข้อมูล Redis RAM ทั้งหมดให้ตรงกับ PostgreSQL"
+                  title="ตั้งจำนวนที่ว่างใน Redis ของทุกกลุ่มให้ตรงกับฐานข้อมูล"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${reconcilingAll ? 'animate-spin' : ''}`} />
-                  <span>กระทบยอดทั้งหมด (Reconcile All)</span>
+                  <span>ซิงก์ที่นั่งทั้งหมด</span>
                 </button>
 
                 <button
@@ -476,30 +453,15 @@ export const AdminDashboardPage: React.FC = () => {
                             <button
                               onClick={() => handleReconcileSection(sec.id)}
                               disabled={reconcilingSectionId === sec.id}
-                              className="py-2 px-3 rounded-xl bg-orange-50 border border-[#eda482] text-[#b83a00] font-bold text-xs hover:bg-orange-100 transition-colors flex items-center gap-1.5 disabled:opacity-50"
-                              title="กระทบยอดข้อมูลระหว่าง PostgreSQL และ Redis"
+                              className="py-2 px-3 rounded-xl bg-orange-50 border border-[#eda482] text-[#b83a00] font-bold text-xs whitespace-nowrap hover:bg-orange-100 transition-colors inline-flex items-center gap-1.5 disabled:opacity-50"
+                              title="นับคนที่ได้ที่นั่งในฐานข้อมูล แล้วตั้งจำนวนที่ว่างใน Redis ใหม่"
                             >
                               {reconcilingSectionId === sec.id ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
                               ) : (
                                 <>
                                   <RefreshCw className="w-3.5 h-3.5" />
-                                  <span>Reconcile Sync DB</span>
-                                </>
-                              )}
-                            </button>
-
-                            <button
-                              onClick={() => handlePreloadSeats(sec.id)}
-                              disabled={preloadingSectionId === sec.id}
-                              className="py-2 px-3 rounded-xl bg-white border border-gray-200 text-gray-700 font-bold text-xs hover:bg-gray-50 transition-colors flex items-center gap-1.5 disabled:opacity-50"
-                            >
-                              {preloadingSectionId === sec.id ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <>
-                                  <RefreshCw className="w-3.5 h-3.5" />
-                                  <span>Pre-load Seats</span>
+                                  <span>ซิงก์ที่นั่ง</span>
                                 </>
                               )}
                             </button>
